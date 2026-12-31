@@ -23,9 +23,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Scan working tree for secrets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -Eeuo pipefail
           GITLEAKS_VERSION="8.30.1"
@@ -36,3 +41,12 @@ jobs:
           echo "${GITLEAKS_SHA256}  ${TMP_GL}/${ARCHIVE}" | sha256sum -c -
           tar -xzf "${TMP_GL}/${ARCHIVE}" -C "$TMP_GL" gitleaks
           "${TMP_GL}/gitleaks" detect --source . --no-git --redact --exit-code 1
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [[ ! "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ ! "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "[gitleaks] Invalid PR commit range; failing closed" >&2
+              exit 1
+            fi
+            git cat-file -e "${PR_BASE_SHA}^{commit}"
+            git cat-file -e "${PR_HEAD_SHA}^{commit}"
+            "${TMP_GL}/gitleaks" git --log-opts="${PR_BASE_SHA}..${PR_HEAD_SHA}" --redact --exit-code 1
+          fi
